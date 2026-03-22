@@ -7,6 +7,7 @@
       "properties": {
         "uid": { "type": "string" },
         "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
         "role": { "type": "string", "enum": ["user", "admin"] },
         "level": { "type": "integer" },
         "points": { "type": "integer" },
@@ -80,7 +81,7 @@
       "properties": {
         "id": { "type": "string" },
         "userId": { "type": "string" },
-        "gameType": { "type": "string", "enum": ["crash", "double", "slots"] },
+        "gameType": { "type": "string", "enum": ["crash", "double", "slots", "mines", "plinko"] },
         "betAmount": { "type": "number" },
         "payout": { "type": "number" },
         "multiplier": { "type": "number" },
@@ -102,6 +103,37 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "amount", "method", "status", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "Chat Message",
+      "description": "A message in the global chat.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "text": { "type": "string" },
+        "role": { "type": "string" },
+        "level": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "text", "role", "level", "createdAt"]
+    },
+    "RecentWin": {
+      "title": "Recent Win",
+      "description": "A recent win to be displayed in the ticker.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "gameType": { "type": "string" },
+        "amount": { "type": "number" },
+        "multiplier": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "gameType", "amount", "multiplier", "createdAt"]
     }
   },
   "firestore": {
@@ -132,6 +164,14 @@
     "/deposits/{depositId}": {
       "schema": "Deposit",
       "description": "Collection of user deposits."
+    },
+    "/chat_messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Collection of global chat messages."
+    },
+    "/recent_wins/{winId}": {
+      "schema": "RecentWin",
+      "description": "Collection of recent wins for the ticker."
     }
   }
 }

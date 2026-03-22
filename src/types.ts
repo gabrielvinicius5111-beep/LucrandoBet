@@ -16,6 +16,7 @@ export interface PrivateData {
   balance: number;
   cpf?: string;
   lastRouletteSpin?: string;
+  lastDailyReward?: string;
   twoFactorEnabled?: boolean;
   twoFactorSecret?: string;
   depositLimitDaily?: number;
@@ -59,11 +60,22 @@ export interface WithdrawalRequest {
 export interface GameSession {
   id: string;
   userId: string;
-  gameType: 'crash' | 'double' | 'slots';
+  gameType: 'crash' | 'double' | 'slots' | 'mines';
   betAmount: number;
   payout: number;
   multiplier: number;
   outcome: string;
+  createdAt: any;
+}
+
+export interface ChatMessage {
+  id: string;
+  userId: string;
+  displayName: string;
+  photoURL?: string;
+  text: string;
+  role: UserRole;
+  level: number;
   createdAt: any;
 }
 

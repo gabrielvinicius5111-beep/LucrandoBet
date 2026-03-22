@@ -11,6 +11,7 @@ service cloud.firestore {
     // Fields (Public):
     //   - uid: string (required, immutable)
     //   - displayName: string (required)
+    //   - photoURL: string (optional)
     //   - role: string (required, enum: ['user', 'admin'])
     //   - level: number (required, positive)
     //   - points: number (required, positive)
@@ -83,9 +84,10 @@ service cloud.firestore {
 
     function isValidPublicProfile(data) {
       return hasRequiredFields(['uid', 'displayName', 'role', 'level', 'points', 'isVerified', 'verificationStatus']) &&
-             hasOnlyAllowedFields(['uid', 'displayName', 'role', 'level', 'points', 'isVerified', 'verificationStatus']) &&
+             hasOnlyAllowedFields(['uid', 'displayName', 'photoURL', 'role', 'level', 'points', 'isVerified', 'verificationStatus']) &&
              data.uid is string && data.uid.size() > 0 &&
              data.displayName is string && data.displayName.size() < 100 &&
+             (!('photoURL' in data) || data.photoURL is string) &&
              data.role in ['user', 'admin'] &&
              data.level is number && data.level >= 1 &&
              data.points is number && data.points >= 0 &&
@@ -196,6 +198,32 @@ service cloud.firestore {
                       request.resource.data.userId == request.auth.uid &&
                       request.resource.data.amount > 0;
       allow update: if (isOwner(resource.data.userId) || isAdmin());
+    }
+
+    // Collection: chat_messages
+    // Document ID: {messageId}
+    // Fields:
+    //   - userId: string (required)
+    //   - displayName: string (required)
+    //   - photoURL: string (optional)
+    //   - text: string (required, max 200 chars)
+    //   - role: string (required)
+    //   - level: number (required)
+    //   - createdAt: timestamp (required)
+
+    match /chat_messages/{messageId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && 
+                      request.resource.data.userId == request.auth.uid &&
+                      request.resource.data.text is string &&
+                      request.resource.data.text.size() <= 200;
+    }
+
+    match /recent_wins/{winId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && 
+                      request.resource.data.userId == request.auth.uid &&
+                      request.resource.data.amount > 0;
     }
 
     // Default deny

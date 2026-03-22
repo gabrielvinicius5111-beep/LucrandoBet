@@ -28,6 +28,7 @@ import {
   PrivateData,
   BetEvent, 
   UserBet, 
+  ChatMessage,
   OperationType, 
   FirestoreErrorInfo 
 } from './types';
@@ -71,7 +72,10 @@ import {
   MonitorPlay,
   Menu,
   Crown,
-  Gamepad
+  Gamepad,
+  Bomb,
+  Gem,
+  MessageSquare
 } from 'lucide-react';
 import { motion, AnimatePresence, Variants } from 'motion/react';
 import { formatInTimeZone } from 'date-fns-tz';
@@ -261,20 +265,21 @@ function PromoBanner() {
   );
 }
 
-function CategoryMenu() {
+function CategoryMenu({ onDailyReward, onMinesClick, onAffiliateClick }: { onDailyReward: () => void, onMinesClick: () => void, onAffiliateClick: () => void }) {
   const items = [
-    { icon: <Gift className="w-6 h-6" />, label: "Prêmio Diário" },
+    { icon: <Gift className="w-6 h-6" />, label: "Prêmio Diário", onClick: onDailyReward },
+    { icon: <Target className="w-6 h-6" />, label: "Mines", onClick: onMinesClick },
+    { icon: <Gift className="w-6 h-6" />, label: "Afiliados", onClick: onAffiliateClick },
     { icon: <ShoppingBag className="w-6 h-6" />, label: "Loja" },
     { icon: <Target className="w-6 h-6" />, label: "Missões" },
     { icon: <Trophy className="w-6 h-6" />, label: "Torneios" },
-    { icon: <Swords className="w-6 h-6" />, label: "Esportes" },
-    { icon: <MonitorPlay className="w-6 h-6" />, label: "Esportes ao vivo" }
+    { icon: <Swords className="w-6 h-6" />, label: "Esportes" }
   ];
 
   return (
     <div className="flex items-center gap-4 overflow-x-auto pb-4 custom-scrollbar no-scrollbar">
       {items.map((item, i) => (
-        <button key={i} className="flex flex-col items-center gap-2 min-w-[80px] group">
+        <button key={i} onClick={item.onClick} className="flex flex-col items-center gap-2 min-w-[80px] group">
           <div className="w-14 h-14 bg-zinc-900 border border-white/5 rounded-2xl flex items-center justify-center group-hover:border-[#00ff00]/50 group-hover:bg-[#00ff00]/10 transition-all">
             <div className="text-zinc-400 group-hover:text-[#00ff00] transition-colors">{item.icon}</div>
           </div>
@@ -340,11 +345,25 @@ function GameCategory({ title, games, onSeeAll }: { title: string, games: any[],
   );
 }
 
-function FloatingChat() {
+
+function VipProgress({ level, points }: { level: number, points: number }) {
+  const nextLevelPoints = (level + 1) * 100;
+  const progress = Math.min((points / nextLevelPoints) * 100, 100);
+
   return (
-    <button className="fixed bottom-24 right-6 z-[60] w-14 h-14 bg-[#00ff00] text-black rounded-full flex items-center justify-center shadow-2xl shadow-[#00ff00]/20 hover:scale-110 transition-transform">
-      <MessageCircle className="w-7 h-7" />
-    </button>
+    <div className="hidden md:flex flex-col gap-1 w-48">
+      <div className="flex justify-between items-center px-1">
+        <span className="text-[8px] font-black text-emerald-500 uppercase tracking-widest">VIP Nível {level}</span>
+        <span className="text-[8px] font-bold text-zinc-500 uppercase tracking-widest">{points}/{nextLevelPoints} XP</span>
+      </div>
+      <div className="h-1.5 bg-zinc-900 rounded-full overflow-hidden border border-white/5">
+        <motion.div 
+          initial={{ width: 0 }}
+          animate={{ width: `${progress}%` }}
+          className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 shadow-[0_0_10px_rgba(16,185,129,0.3)]"
+        />
+      </div>
+    </div>
   );
 }
 
@@ -357,7 +376,7 @@ function AppContent() {
   const [deposits, setDeposits] = useState<any[]>([]);
   const [withdrawals, setWithdrawals] = useState<any[]>([]);
   const [rankings, setRankings] = useState<PublicProfile[]>([]);
-  const [activeTab, setActiveTab] = useState<'home' | 'casino' | 'bets' | 'ranking' | 'admin' | 'crash' | 'double' | 'profile' | 'slots'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'casino' | 'bets' | 'ranking' | 'admin' | 'crash' | 'double' | 'mines' | 'plinko' | 'profile' | 'slots' | 'affiliate'>('home');
   const [verificationStep, setVerificationStep] = useState<number>(0); // 0: none, 1: CPF, 2: Facial, 3: Done
   const [isVerifying, setIsVerifying] = useState(false);
   const [is2FAVerified, setIs2FAVerified] = useState(false);
@@ -554,6 +573,22 @@ function AppContent() {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3000);
   };
+
+  const recordWin = useCallback(async (gameType: string, amount: number, multiplier: number) => {
+    if (!user || !profile) return;
+    try {
+      await addDoc(collection(db, 'recent_wins'), {
+        userId: user.uid,
+        displayName: profile.displayName || 'Usuário',
+        gameType,
+        amount,
+        multiplier,
+        createdAt: serverTimestamp()
+      });
+    } catch (error) {
+      console.error("Error recording win:", error);
+    }
+  }, [user, profile]);
 
   const login = async () => {
     const provider = new GoogleAuthProvider();
@@ -813,6 +848,33 @@ function AppContent() {
     }
   };
 
+  const handleDailyReward = async () => {
+    if (!profile) return showToast("Faça login para resgatar", "error");
+    
+    const lastReward = profile.lastDailyReward ? parseISO(profile.lastDailyReward) : new Date(0);
+    const now = new Date();
+    const diff = now.getTime() - lastReward.getTime();
+    const hours24 = 24 * 60 * 60 * 1000;
+
+    if (diff < hours24) {
+      const remaining = hours24 - diff;
+      const hours = Math.floor(remaining / (60 * 60 * 1000));
+      const minutes = Math.floor((remaining % (60 * 60 * 1000)) / (60 * 1000));
+      return showToast(`Prêmio disponível em ${hours}h ${minutes}m`, "error");
+    }
+
+    const reward = Math.floor(Math.random() * 5) + 1; // R$ 1-5
+    await updateBalance(profile.balance + reward);
+    
+    try {
+      const privateRef = doc(db, 'users', profile.uid, 'private', 'data');
+      await updateDoc(privateRef, { lastDailyReward: now.toISOString() });
+      showToast(`Você resgatou R$ ${reward.toFixed(2)}!`, "success");
+    } catch (e) {
+      console.error("Error updating lastDailyReward", e);
+    }
+  };
+
   if (loading && !user) {
     return (
       <div className="min-h-screen bg-zinc-950 flex flex-col items-center justify-center text-white gap-4">
@@ -1013,6 +1075,7 @@ function AppContent() {
         <div className="flex items-center gap-2 md:gap-4">
           {profile ? (
             <>
+              <VipProgress level={profile.level} points={profile.points} />
               <div className="bg-zinc-900 px-3 md:px-4 py-2 rounded-xl flex items-center gap-2 border border-white/5">
                 <Coins className="w-3 h-3 md:w-4 md:h-4 text-[#00ff00]" />
                 <span className="font-mono font-bold text-xs md:text-base">R$ {profile.balance.toFixed(2)}</span>
@@ -1056,8 +1119,11 @@ function AppContent() {
           <SidebarLink active={activeTab === 'slots'} onClick={() => setActiveTab('slots')} icon={<LayoutGrid />} label="Slots" />
           <SidebarLink active={activeTab === 'crash'} onClick={() => setActiveTab('crash')} icon={<TrendingUp />} label="Crash" />
           <SidebarLink active={activeTab === 'double'} onClick={() => setActiveTab('double')} icon={<Dices />} label="Double" />
+          <SidebarLink active={activeTab === 'mines'} onClick={() => setActiveTab('mines')} icon={<Target />} label="Mines" />
+          <SidebarLink active={activeTab === 'plinko'} onClick={() => setActiveTab('plinko')} icon={<LayoutGrid />} label="Plinko" />
           <SidebarLink active={activeTab === 'bets'} onClick={() => setActiveTab('bets')} icon={<Trophy />} label="Esportes" />
           <SidebarLink active={activeTab === 'ranking'} onClick={() => setActiveTab('ranking')} icon={<User />} label="Ranking" />
+          <SidebarLink active={activeTab === 'affiliate'} onClick={() => setActiveTab('affiliate')} icon={<Gift />} label="Afiliados" />
           <SidebarLink active={activeTab === 'profile'} onClick={() => setActiveTab('profile')} icon={<User />} label="Perfil" />
           <div className="mt-8 pt-8 border-t border-zinc-800">
             <h4 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest px-4 mb-4">Suporte</h4>
@@ -1076,8 +1142,9 @@ function AppContent() {
               exit="exit"
               className="space-y-8"
             >
+              <RecentWinsTicker />
               <PromoBanner />
-              <CategoryMenu />
+              <CategoryMenu onDailyReward={handleDailyReward} onMinesClick={() => setActiveTab('mines')} onAffiliateClick={() => setActiveTab('affiliate')} />
               <SearchBar />
 
               <GameCategory 
@@ -1098,11 +1165,50 @@ function AppContent() {
                   { title: "Aviator", provider: "Spribe", image: "https://picsum.photos/seed/aviator/300/400", onClick: () => setActiveTab('crash') },
                   { title: "JetX", provider: "SmartSoft", image: "https://picsum.photos/seed/jetx/300/400" },
                   { title: "Spaceman", provider: "Pragmatic", image: "https://picsum.photos/seed/spaceman/300/400" },
-                  { title: "Mines", provider: "Spribe", image: "https://picsum.photos/seed/mines/300/400" },
+                  { title: "Mines", provider: "Spribe", image: "https://picsum.photos/seed/mines/300/400", onClick: () => setActiveTab('mines') },
                   { title: "Penalty Shoot Out", provider: "Evoplay", image: "https://picsum.photos/seed/penalty/300/400" },
                   { title: "Balloon", provider: "SmartSoft", image: "https://picsum.photos/seed/balloon/300/400" }
                 ]}
               />
+
+              {/* Live Bets Section */}
+              <motion.section variants={itemVariants} className="space-y-4">
+                <div className="flex items-center justify-between border-l-4 border-[#00ff00] pl-4">
+                  <h3 className="text-xl font-bold uppercase tracking-widest">Apostas em Tempo Real</h3>
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 bg-[#00ff00] rounded-full animate-pulse" />
+                    <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Live</span>
+                  </div>
+                </div>
+                <div className="bg-zinc-900/50 border border-white/5 rounded-[2rem] overflow-hidden">
+                  <div className="grid grid-cols-4 p-4 text-[10px] font-bold text-zinc-500 uppercase tracking-widest border-b border-white/5">
+                    <span>Jogo</span>
+                    <span>Jogador</span>
+                    <span>Aposta</span>
+                    <span className="text-right">Multiplicador</span>
+                  </div>
+                  <div className="divide-y divide-white/5">
+                    {[
+                      { game: 'Crash', player: 'h***7', amount: 50.00, mult: 2.50, win: true },
+                      { game: 'Mines', player: 'v***2', amount: 10.00, mult: 1.80, win: true },
+                      { game: 'Double', player: 'r***9', amount: 100.00, mult: 2.00, win: true },
+                      { game: 'Slots', player: 'm***k', amount: 2.50, mult: 50.00, win: true },
+                      { game: 'Crash', player: 'l***p', amount: 20.00, mult: 1.20, win: true }
+                    ].map((bet, i) => (
+                      <div key={i} className="grid grid-cols-4 p-4 items-center hover:bg-white/5 transition-colors">
+                        <span className="text-xs font-bold text-zinc-400">{bet.game}</span>
+                        <span className="text-xs font-bold text-zinc-200">{bet.player}</span>
+                        <span className="text-xs font-mono text-zinc-400">R$ {bet.amount.toFixed(2)}</span>
+                        <div className="text-right">
+                          <span className="text-xs font-black text-[#00ff00] bg-[#00ff00]/10 px-2 py-1 rounded-lg">
+                            {bet.mult.toFixed(2)}x
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </motion.section>
 
               {/* Daily Roulette Section */}
               <motion.section variants={itemVariants} className="relative overflow-hidden bg-zinc-900 border border-white/5 rounded-[2.5rem] p-8 md:p-12 shadow-2xl">
@@ -1586,15 +1692,23 @@ function AppContent() {
           )}
 
           {activeTab === 'crash' && (
-            <CrashGame profile={profile} onUpdateBalance={updateBalance} showToast={showToast} checkLossLimit={checkLossLimit} />
+            <CrashGame profile={profile} onUpdateBalance={updateBalance} showToast={showToast} checkLossLimit={checkLossLimit} onWin={(a, m) => recordWin('Crash', a, m)} />
           )}
 
           {activeTab === 'double' && (
-            <DoubleGame profile={profile} onUpdateBalance={updateBalance} showToast={showToast} checkLossLimit={checkLossLimit} />
+            <DoubleGame profile={profile} onUpdateBalance={updateBalance} showToast={showToast} checkLossLimit={checkLossLimit} onWin={(a, m) => recordWin('Double', a, m)} />
+          )}
+
+          {activeTab === 'mines' && (
+            <MinesGame profile={profile} onUpdateBalance={updateBalance} showToast={showToast} checkLossLimit={checkLossLimit} onWin={(a, m) => recordWin('Mines', a, m)} />
+          )}
+
+          {activeTab === 'plinko' && (
+            <PlinkoGame profile={profile} onUpdateBalance={updateBalance} showToast={showToast} checkLossLimit={checkLossLimit} onWin={(a, m) => recordWin('Plinko', a, m)} />
           )}
 
           {activeTab === 'slots' && (
-            <SlotsSection showToast={showToast} />
+            <SlotsSection showToast={showToast} onWin={(a, m) => recordWin('Slots', a, m)} />
           )}
 
           {activeTab === 'admin' && profile?.role === 'admin' && (
@@ -1612,9 +1726,15 @@ function AppContent() {
               withdrawals={withdrawals}
             />
           )}
+
+          {activeTab === 'affiliate' && (
+            <AffiliateSection profile={profile} showToast={showToast} />
+          )}
         </AnimatePresence>
         </div>
       </main>
+
+      <Footer />
 
       {/* Mobile Bottom Nav */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-[#050505]/80 backdrop-blur-2xl border-t border-white/5 px-4 py-3 flex items-center justify-between">
@@ -1626,7 +1746,8 @@ function AppContent() {
         <MobileNavLink active={activeTab === 'profile'} onClick={() => setActiveTab('profile')} icon={<User />} label="Conta" />
       </nav>
 
-      <FloatingChat />
+      <GlobalChat profile={profile} showToast={showToast} />
+      <SupportButton showToast={showToast} />
 
       {/* Withdraw Modal */}
       <AnimatePresence>
@@ -1848,8 +1969,6 @@ function AppContent() {
         <NavButton active={activeTab === 'double'} onClick={() => setActiveTab('double')} icon={<Dices />} label="Double" />
         <NavButton active={activeTab === 'profile'} onClick={() => setActiveTab('profile')} icon={<User />} label="Perfil" />
       </nav>
-
-      <FloatingChat />
     </div>
   );
 }
@@ -1951,6 +2070,359 @@ function ChecklistItem({ icon, label, status }: { icon: React.ReactNode, label: 
   );
 }
 
+function GlobalChat({ profile, showToast }: { profile: UserProfile | null, showToast: (m: string, t?: 'success' | 'error') => void }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [newMessage, setNewMessage] = useState('');
+  const [isOpen, setIsOpen] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!profile) return;
+    const q = query(collection(db, 'chat_messages'), orderBy('createdAt', 'desc'), limit(50));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const msgs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as ChatMessage)).reverse();
+      setMessages(msgs);
+      setTimeout(() => {
+        if (scrollRef.current) {
+          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        }
+      }, 100);
+    }, (error) => handleFirestoreError(error, OperationType.LIST, 'chat_messages'));
+    return () => unsubscribe();
+  }, [profile]);
+
+  const sendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile || !newMessage.trim()) return;
+    
+    if (newMessage.length > 200) return showToast("Mensagem muito longa", "error");
+
+    try {
+      await addDoc(collection(db, 'chat_messages'), {
+        userId: profile.uid,
+        displayName: profile.displayName,
+        photoURL: profile.photoURL,
+        text: newMessage.trim(),
+        role: profile.role,
+        level: profile.level,
+        createdAt: serverTimestamp()
+      });
+      setNewMessage('');
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  return (
+    <>
+      {/* Chat Toggle Button */}
+      <button 
+        onClick={() => setIsOpen(!isOpen)}
+        className="fixed bottom-6 right-6 z-50 w-14 h-14 bg-emerald-500 text-zinc-950 rounded-full shadow-2xl shadow-emerald-500/20 flex items-center justify-center hover:scale-110 active:scale-95 transition-all"
+      >
+        {isOpen ? <Plus className="rotate-45" /> : <MessageCircle />}
+      </button>
+
+      {/* Chat Window */}
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div 
+            initial={{ opacity: 0, x: 100, scale: 0.9 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: 100, scale: 0.9 }}
+            className="fixed bottom-24 right-6 z-50 w-[350px] h-[500px] bg-zinc-900 border border-zinc-800 rounded-[2.5rem] shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="p-4 border-b border-zinc-800 bg-zinc-900/50 backdrop-blur-xl flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
+                <h3 className="text-xs font-black uppercase tracking-widest text-zinc-100">Chat Global</h3>
+              </div>
+              <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">{messages.length} Online</span>
+            </div>
+
+            <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar">
+              {messages.map((msg) => (
+                <div key={msg.id} className="flex gap-3">
+                  <img 
+                    src={msg.photoURL || `https://ui-avatars.com/api/?name=${msg.displayName}&background=random`} 
+                    alt="" 
+                    className="w-8 h-8 rounded-xl shrink-0 border border-zinc-800"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className={cn(
+                        "text-[10px] font-black uppercase tracking-tighter",
+                        msg.role === 'admin' ? "text-red-500" : "text-emerald-500"
+                      )}>
+                        {msg.displayName}
+                      </span>
+                      <span className="text-[8px] font-bold bg-zinc-800 px-1.5 py-0.5 rounded-md text-zinc-500">LVL {msg.level}</span>
+                    </div>
+                    <p className="text-xs text-zinc-300 leading-relaxed bg-zinc-800/50 p-2 rounded-2xl rounded-tl-none border border-zinc-800/50">
+                      {msg.text}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <form onSubmit={sendMessage} className="p-4 bg-zinc-950/50 border-t border-zinc-800">
+              <div className="relative">
+                <input 
+                  type="text" 
+                  value={newMessage}
+                  onChange={(e) => setNewMessage(e.target.value)}
+                  placeholder="Digite sua mensagem..."
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-2xl p-3 pr-12 text-xs focus:outline-none focus:border-emerald-500 transition-colors"
+                />
+                <button 
+                  type="submit"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 bg-emerald-500 text-zinc-950 rounded-xl flex items-center justify-center hover:bg-emerald-400 transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+            </form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
+function AffiliateSection({ profile, showToast }: { profile: UserProfile | null, showToast: (m: string, t?: 'success' | 'error') => void }) {
+  const referralLink = `${window.location.origin}?ref=${profile?.uid}`;
+
+  const copyLink = () => {
+    navigator.clipboard.writeText(referralLink);
+    showToast("Link de indicação copiado!", "success");
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-8">
+      <div className="bg-zinc-900 border border-zinc-800 rounded-[3rem] p-8 md:p-12 relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/10 blur-[100px] -mr-32 -mt-32" />
+        <div className="relative z-10 space-y-6">
+          <div className="flex items-center gap-4">
+            <div className="w-16 h-16 bg-emerald-500 rounded-3xl flex items-center justify-center shadow-2xl shadow-emerald-500/20">
+              <Gift className="w-8 h-8 text-zinc-950" />
+            </div>
+            <div>
+              <h2 className="text-4xl font-black italic uppercase tracking-tighter">Programa de Afiliados</h2>
+              <p className="text-zinc-500 text-xs font-bold uppercase tracking-widest">Ganhe dinheiro convidando seus amigos</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-3xl space-y-2">
+              <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Comissão por Depósito</p>
+              <p className="text-3xl font-black text-emerald-500">10%</p>
+            </div>
+            <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-3xl space-y-2">
+              <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Bônus de Cadastro</p>
+              <p className="text-3xl font-black text-emerald-500">R$ 5,00</p>
+            </div>
+            <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-3xl space-y-2">
+              <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Total Ganhos</p>
+              <p className="text-3xl font-black text-emerald-500">R$ 0,00</p>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Seu Link de Indicação</label>
+            <div className="flex gap-4">
+              <div className="flex-1 bg-zinc-950 border border-zinc-800 rounded-2xl p-4 font-mono text-sm text-zinc-400 truncate">
+                {referralLink}
+              </div>
+              <button 
+                onClick={copyLink}
+                className="bg-emerald-500 text-zinc-950 font-black px-8 rounded-2xl hover:bg-emerald-400 transition-all uppercase tracking-widest text-xs"
+              >
+                Copiar
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+        <div className="bg-zinc-900 border border-zinc-800 rounded-[2.5rem] p-8 space-y-6">
+          <h3 className="text-xl font-black italic uppercase tracking-tighter">Como funciona?</h3>
+          <div className="space-y-4">
+            {[
+              { step: 1, text: "Compartilhe seu link exclusivo com amigos e familiares." },
+              { step: 2, text: "Eles se cadastram e fazem o primeiro depósito na plataforma." },
+              { step: 3, text: "Você recebe 10% de cada depósito que eles fizerem, para SEMPRE!" }
+            ].map((item) => (
+              <div key={item.step} className="flex gap-4 items-start">
+                <div className="w-8 h-8 bg-zinc-800 rounded-xl flex items-center justify-center shrink-0 text-emerald-500 font-bold">{item.step}</div>
+                <p className="text-sm text-zinc-400 leading-relaxed">{item.text}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="bg-zinc-900 border border-zinc-800 rounded-[2.5rem] p-8 space-y-6">
+          <h3 className="text-xl font-black italic uppercase tracking-tighter">Estatísticas</h3>
+          <div className="space-y-4">
+            <div className="flex justify-between items-center p-4 bg-zinc-950 rounded-2xl border border-zinc-800">
+              <span className="text-xs font-bold text-zinc-500 uppercase tracking-widest">Cliques no Link</span>
+              <span className="text-lg font-black text-zinc-100">0</span>
+            </div>
+            <div className="flex justify-between items-center p-4 bg-zinc-950 rounded-2xl border border-zinc-800">
+              <span className="text-xs font-bold text-zinc-500 uppercase tracking-widest">Cadastros Ativos</span>
+              <span className="text-lg font-black text-zinc-100">0</span>
+            </div>
+            <div className="flex justify-between items-center p-4 bg-zinc-950 rounded-2xl border border-zinc-800">
+              <span className="text-xs font-bold text-zinc-500 uppercase tracking-widest">Conversão</span>
+              <span className="text-lg font-black text-zinc-100">0%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RecentWinsTicker() {
+  const [wins, setWins] = useState<any[]>([]);
+
+  useEffect(() => {
+    // Listen to real wins from Firestore
+    const q = query(collection(db, 'recent_wins'), orderBy('createdAt', 'desc'), limit(15));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const realWins = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }));
+      
+      if (realWins.length > 0) {
+        setWins(realWins);
+      } else {
+        // Fallback to mock data if no real wins yet
+        const names = ['a***r', 't***a', '3***6', 'b***r', 'c***r', 'f***d', 'g***h', 'm***n', 'k***l', 'p***o'];
+        const games = ['Crash', 'Double', 'Mines', 'Slots', 'Plinko'];
+        const mockWins = Array.from({ length: 10 }).map((_, i) => ({
+          id: `mock-${i}`,
+          displayName: names[Math.floor(Math.random() * names.length)],
+          amount: parseFloat((Math.random() * 500 + 10).toFixed(2)),
+          gameType: games[Math.floor(Math.random() * games.length)],
+          multiplier: parseFloat((Math.random() * 5 + 1.1).toFixed(2))
+        }));
+        setWins(mockWins);
+      }
+    }, (error) => {
+      console.error("Error fetching recent wins:", error);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  return (
+    <div className="w-full overflow-hidden bg-zinc-900/50 border-y border-white/5 py-2">
+      <div className="flex gap-4 animate-marquee whitespace-nowrap">
+        {wins.map((win) => (
+          <div key={win.id} className="inline-flex items-center gap-2 bg-zinc-950/50 border border-white/5 px-3 py-1.5 rounded-full">
+            <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
+            <span className="text-[10px] font-black text-zinc-100 uppercase tracking-tighter">{win.displayName}</span>
+            <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">ganhou</span>
+            <span className="text-[10px] font-black text-emerald-500 uppercase tracking-tighter">R$ {win.amount.toFixed(2)}</span>
+            <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">em</span>
+            <span className="text-[10px] font-black text-zinc-100 uppercase tracking-tighter">{win.gameType}</span>
+            <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">({win.multiplier.toFixed(2)}x)</span>
+          </div>
+        ))}
+        {/* Duplicate for seamless loop */}
+        {wins.map((win) => (
+          <div key={`${win.id}-dup`} className="inline-flex items-center gap-2 bg-zinc-950/50 border border-white/5 px-3 py-1.5 rounded-full">
+            <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
+            <span className="text-[10px] font-black text-zinc-100 uppercase tracking-tighter">{win.displayName}</span>
+            <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">ganhou</span>
+            <span className="text-[10px] font-black text-emerald-500 uppercase tracking-tighter">R$ {win.amount.toFixed(2)}</span>
+            <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">em</span>
+            <span className="text-[10px] font-black text-zinc-100 uppercase tracking-tighter">{win.gameType}</span>
+            <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">({win.multiplier.toFixed(2)}x)</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Footer() {
+  return (
+    <footer className="mt-20 border-t border-zinc-900 bg-zinc-950/50 pt-16 pb-8 px-6">
+      <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-12 mb-16">
+        <div className="space-y-6">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center">
+              <Gamepad2 className="w-5 h-5 text-zinc-950" />
+            </div>
+            <span className="text-xl font-black italic uppercase tracking-tighter text-white">LucrandoBet</span>
+          </div>
+          <p className="text-sm text-zinc-500 leading-relaxed">
+            A LucrandoBet é a plataforma líder em entretenimento digital e apostas online. Oferecemos uma experiência segura, justa e emocionante para jogadores de todo o Brasil.
+          </p>
+          <div className="flex gap-4">
+            {/* Social Icons Placeholder */}
+            <div className="w-10 h-10 bg-zinc-900 rounded-xl border border-zinc-800 flex items-center justify-center hover:border-emerald-500/50 transition-colors cursor-pointer">
+              <MessageCircle className="w-5 h-5 text-zinc-400" />
+            </div>
+            <div className="w-10 h-10 bg-zinc-900 rounded-xl border border-zinc-800 flex items-center justify-center hover:border-emerald-500/50 transition-colors cursor-pointer">
+              <MonitorPlay className="w-5 h-5 text-zinc-400" />
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-6">
+          <h4 className="text-xs font-black uppercase tracking-widest text-zinc-100">Jogos</h4>
+          <ul className="space-y-3 text-sm text-zinc-500">
+            <li className="hover:text-emerald-500 cursor-pointer transition-colors">Crash (Aviator)</li>
+            <li className="hover:text-emerald-500 cursor-pointer transition-colors">Double</li>
+            <li className="hover:text-emerald-500 cursor-pointer transition-colors">Mines</li>
+            <li className="hover:text-emerald-500 cursor-pointer transition-colors">Slots</li>
+          </ul>
+        </div>
+
+        <div className="space-y-6">
+          <h4 className="text-xs font-black uppercase tracking-widest text-zinc-100">Suporte</h4>
+          <ul className="space-y-3 text-sm text-zinc-500">
+            <li className="hover:text-emerald-500 cursor-pointer transition-colors">Central de Ajuda</li>
+            <li className="hover:text-emerald-500 cursor-pointer transition-colors">Termos de Uso</li>
+            <li className="hover:text-emerald-500 cursor-pointer transition-colors">Política de Privacidade</li>
+            <li className="hover:text-emerald-500 cursor-pointer transition-colors">Jogo Responsável</li>
+          </ul>
+        </div>
+
+        <div className="space-y-6">
+          <h4 className="text-xs font-black uppercase tracking-widest text-zinc-100">Segurança</h4>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-2xl flex flex-col items-center gap-2 opacity-50 grayscale hover:grayscale-0 hover:opacity-100 transition-all cursor-pointer">
+              <ShieldCheck className="w-6 h-6 text-emerald-500" />
+              <span className="text-[8px] font-bold uppercase tracking-widest text-zinc-400">SSL Secure</span>
+            </div>
+            <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-2xl flex flex-col items-center gap-2 opacity-50 grayscale hover:grayscale-0 hover:opacity-100 transition-all cursor-pointer">
+              <Shield className="w-6 h-6 text-emerald-500" />
+              <span className="text-[8px] font-bold uppercase tracking-widest text-zinc-400">Verified</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="max-w-7xl mx-auto border-t border-zinc-900 pt-8 flex flex-col md:flex-row items-center justify-between gap-6">
+        <p className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest">
+          © 2026 LucrandoBet. Todos os direitos reservados. +18 Jogue com responsabilidade.
+        </p>
+        <div className="flex items-center gap-6 opacity-30">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/a/a2/Logo_Pix.png" alt="Pix" className="h-4 grayscale" />
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/5/5e/Visa_Inc._logo.svg/2560px-Visa_Inc._logo.svg.png" alt="Visa" className="h-3 grayscale" />
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/2/2a/Mastercard-logo.svg/1280px-Mastercard-logo.svg.png" alt="Mastercard" className="h-4 grayscale" />
+        </div>
+      </div>
+    </footer>
+  );
+}
+
 function PrizeCard({ level, prize, icon }: { level: number, prize: string, icon: React.ReactNode }) {
   return (
     <motion.div 
@@ -1991,6 +2463,15 @@ function CrashGame({ profile, onUpdateBalance, showToast, checkLossLimit }: { pr
   const [activeBet1, setActiveBet1] = useState<{ amount: number; cycleId: number; cashedOut: boolean; payout: number } | null>(null);
   const [activeBet2, setActiveBet2] = useState<{ amount: number; cycleId: number; cashedOut: boolean; payout: number } | null>(null);
   
+  const [autoBet1, setAutoBet1] = useState(false);
+  const [autoBet2, setAutoBet2] = useState(false);
+  const [autoCashout1, setAutoCashout1] = useState(false);
+  const [autoCashout2, setAutoCashout2] = useState(false);
+  const [autoCashoutValue1, setAutoCashoutValue1] = useState('2.00');
+  const [autoCashoutValue2, setAutoCashoutValue2] = useState('2.00');
+  const [betPanelTab1, setBetPanelTab1] = useState<'bet' | 'auto'>('bet');
+  const [betPanelTab2, setBetPanelTab2] = useState<'bet' | 'auto'>('bet');
+
   const [history, setHistory] = useState<number[]>([]);
   const [currentBets, setCurrentBets] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -2162,13 +2643,37 @@ function CrashGame({ profile, onUpdateBalance, showToast, checkLossLimit }: { pr
   }, [gameState.multiplier, gameState.phase]);
 
   const placeBet = async (panelIdx: number) => {
-    if (!profile || gameState.phase !== 'waiting') return;
+    if (!profile) return;
+    
+    // If we are in waiting, we bet for the current cycle.
+    // If we are in running/crashed, we bet for the next cycle.
+    const targetCycleId = gameState.phase === 'waiting' ? gameState.cycleId : gameState.cycleId + 1;
+    
+    // Check if we already have a bet for this cycle
+    const currentBet = panelIdx === 1 ? activeBet1 : activeBet2;
+    if (currentBet && currentBet.cycleId === targetCycleId) {
+      // If it's for the next round, we can cancel it
+      if (gameState.phase !== 'waiting') {
+        onUpdateBalance(profile.balance + currentBet.amount);
+        if (panelIdx === 1) setActiveBet1(null);
+        else setActiveBet2(null);
+        showToast(`Aposta ${panelIdx} cancelada`, "success");
+      }
+      return;
+    }
+
+    if (gameState.phase === 'running' && !currentBet) {
+      // Allow betting for next round during running
+    } else if (gameState.phase !== 'waiting' && gameState.phase !== 'crashed') {
+      // return; // We can actually bet for next round anytime
+    }
+
     const amount = parseFloat(panelIdx === 1 ? betAmount1 : betAmount2);
     if (amount <= 0 || amount > profile.balance) return showToast("Saldo insuficiente", "error");
     if (!checkLossLimit(amount)) return;
 
     onUpdateBalance(profile.balance - amount);
-    const bet = { amount, cycleId: gameState.cycleId + 1, cashedOut: false, payout: 0 };
+    const bet = { amount, cycleId: targetCycleId, cashedOut: false, payout: 0 };
     if (panelIdx === 1) setActiveBet1(bet);
     else setActiveBet2(bet);
     showToast(`Aposta ${panelIdx} aceita!`, "success");
@@ -2201,6 +2706,34 @@ function CrashGame({ profile, onUpdateBalance, showToast, checkLossLimit }: { pr
       console.error(e);
     }
   };
+
+  // Auto Bet Logic
+  useEffect(() => {
+    if (gameState.phase === 'waiting') {
+      if (autoBet1 && (!activeBet1 || activeBet1.cycleId !== gameState.cycleId)) {
+        placeBet(1);
+      }
+      if (autoBet2 && (!activeBet2 || activeBet2.cycleId !== gameState.cycleId)) {
+        placeBet(2);
+      }
+    }
+  }, [gameState.phase, gameState.cycleId, autoBet1, autoBet2, activeBet1, activeBet2]);
+
+  // Auto Cashout Logic
+  useEffect(() => {
+    if (gameState.phase === 'running') {
+      if (autoCashout1 && activeBet1 && !activeBet1.cashedOut && activeBet1.cycleId === gameState.cycleId) {
+        if (gameState.multiplier >= parseFloat(autoCashoutValue1)) {
+          cashOut(1);
+        }
+      }
+      if (autoCashout2 && activeBet2 && !activeBet2.cashedOut && activeBet2.cycleId === gameState.cycleId) {
+        if (gameState.multiplier >= parseFloat(autoCashoutValue2)) {
+          cashOut(2);
+        }
+      }
+    }
+  }, [gameState.multiplier, gameState.phase, autoCashout1, autoCashout2, activeBet1, activeBet2, autoCashoutValue1, autoCashoutValue2]);
 
   if (isLoading) return <div className="p-8 text-center text-zinc-500">Carregando Aviator...</div>;
 
@@ -2266,57 +2799,110 @@ function CrashGame({ profile, onUpdateBalance, showToast, checkLossLimit }: { pr
           const activeBet = idx === 1 ? activeBet1 : activeBet2;
           const isNextRound = activeBet && activeBet.cycleId > gameState.cycleId;
           const isCurrentRound = activeBet && activeBet.cycleId === gameState.cycleId && !activeBet.cashedOut;
+          
+          const tab = idx === 1 ? betPanelTab1 : betPanelTab2;
+          const setTab = idx === 1 ? setBetPanelTab1 : setBetPanelTab2;
+          const autoBet = idx === 1 ? autoBet1 : autoBet2;
+          const setAutoBet = idx === 1 ? setAutoBet1 : setAutoBet2;
+          const autoCashout = idx === 1 ? autoCashout1 : autoCashout2;
+          const setAutoCashout = idx === 1 ? setAutoCashout1 : setAutoCashout2;
+          const autoCashoutVal = idx === 1 ? autoCashoutValue1 : autoCashoutValue2;
+          const setAutoCashoutVal = idx === 1 ? setAutoCashoutValue1 : setAutoCashoutValue2;
 
           return (
             <div key={idx} className="bg-[#242526] p-4 rounded-2xl border border-white/5 flex flex-col gap-3">
               <div className="flex justify-center gap-4 mb-1">
-                <button className="text-[10px] font-bold text-zinc-400 uppercase border-b-2 border-[#d91d2a] pb-1">Aposta</button>
-                <button className="text-[10px] font-bold text-zinc-500 uppercase pb-1">Auto</button>
+                <button 
+                  onClick={() => setTab('bet')}
+                  className={cn("text-[10px] font-bold uppercase pb-1 transition-colors", tab === 'bet' ? "text-zinc-100 border-b-2 border-[#d91d2a]" : "text-zinc-500")}
+                >
+                  Aposta
+                </button>
+                <button 
+                  onClick={() => setTab('auto')}
+                  className={cn("text-[10px] font-bold uppercase pb-1 transition-colors", tab === 'auto' ? "text-zinc-100 border-b-2 border-[#d91d2a]" : "text-zinc-500")}
+                >
+                  Auto
+                </button>
               </div>
 
               <div className="flex gap-3 items-center">
-                <div className="flex-1 bg-[#141516] rounded-xl p-2 flex flex-col gap-1 border border-white/5">
-                  <div className="flex items-center justify-between">
-                    <button onClick={() => setAmount(Math.max(1, parseFloat(amount) - 1).toFixed(2))} className="w-6 h-6 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-400">-</button>
-                    <input 
-                      type="number" 
-                      value={amount} 
-                      onChange={e => setAmount(e.target.value)}
-                      className="bg-transparent text-center font-bold text-lg w-20 focus:outline-none"
-                    />
-                    <button onClick={() => setAmount((parseFloat(amount) + 1).toFixed(2))} className="w-6 h-6 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-400">+</button>
+                <div className="flex-1 flex flex-col gap-2">
+                  <div className="bg-[#141516] rounded-xl p-2 flex flex-col gap-1 border border-white/5">
+                    <div className="flex items-center justify-between">
+                      <button onClick={() => setAmount(Math.max(1, parseFloat(amount) - 1).toFixed(2))} className="w-6 h-6 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-400">-</button>
+                      <input 
+                        type="number" 
+                        value={amount} 
+                        onChange={e => setAmount(e.target.value)}
+                        className="bg-transparent text-center font-bold text-lg w-20 focus:outline-none"
+                      />
+                      <button onClick={() => setAmount((parseFloat(amount) + 1).toFixed(2))} className="w-6 h-6 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-400">+</button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {['10', '20', '50', '100'].map(v => (
+                        <button key={v} onClick={() => setAmount(v + '.00')} className="text-[9px] font-bold bg-zinc-800 py-1 rounded-md text-zinc-400 hover:text-white">{v}</button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-1">
-                    {['10', '20', '50', '100'].map(v => (
-                      <button key={v} onClick={() => setAmount(v + '.00')} className="text-[9px] font-bold bg-zinc-800 py-1 rounded-md text-zinc-400 hover:text-white">{v}</button>
-                    ))}
-                  </div>
+
+                  {tab === 'auto' && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between bg-[#141516] p-2 rounded-xl border border-white/5">
+                        <span className="text-[9px] font-bold text-zinc-500 uppercase">Auto Aposta</span>
+                        <button 
+                          onClick={() => setAutoBet(!autoBet)}
+                          className={cn("w-8 h-4 rounded-full relative transition-colors", autoBet ? "bg-[#28a745]" : "bg-zinc-800")}
+                        >
+                          <div className={cn("absolute top-0.5 w-3 h-3 bg-white rounded-full transition-all", autoBet ? "left-4.5" : "left-0.5")} />
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-2 bg-[#141516] p-2 rounded-xl border border-white/5">
+                        <button 
+                          onClick={() => setAutoCashout(!autoCashout)}
+                          className={cn("w-8 h-4 rounded-full relative transition-colors shrink-0", autoCashout ? "bg-[#28a745]" : "bg-zinc-800")}
+                        >
+                          <div className={cn("absolute top-0.5 w-3 h-3 bg-white rounded-full transition-all", autoCashout ? "left-4.5" : "left-0.5")} />
+                        </button>
+                        <span className="text-[9px] font-bold text-zinc-500 uppercase shrink-0">Auto Saque</span>
+                        <input 
+                          type="number" 
+                          value={autoCashoutVal}
+                          onChange={e => setAutoCashoutVal(e.target.value)}
+                          className="bg-zinc-900 border border-white/10 rounded px-2 py-0.5 text-[10px] font-bold text-center w-full focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {gameState.phase === 'waiting' || isNextRound ? (
                   <button 
                     onClick={() => placeBet(idx)}
-                    disabled={isNextRound}
                     className={cn(
-                      "flex-1 h-20 rounded-xl font-black uppercase text-sm flex flex-col items-center justify-center gap-1 shadow-lg transition-all",
-                      isNextRound ? "bg-zinc-800 text-zinc-500" : "bg-[#28a745] text-white hover:bg-[#218838]"
+                      "flex-1 h-full min-h-[80px] rounded-xl font-black uppercase text-sm flex flex-col items-center justify-center gap-1 shadow-lg transition-all",
+                      isNextRound ? "bg-[#d91d2a] text-white hover:bg-[#b51823]" : "bg-[#28a745] text-white hover:bg-[#218838]"
                     )}
                   >
                     <span>{isNextRound ? "CANCELAR" : "APOSTA"}</span>
-                    {!isNextRound && <span className="text-xs">{parseFloat(amount).toFixed(2)} BRL</span>}
+                    <span className="text-xs">{parseFloat(amount).toFixed(2)} BRL</span>
                   </button>
                 ) : isCurrentRound && gameState.phase === 'running' ? (
                   <button 
                     onClick={() => cashOut(idx)}
-                    className="flex-1 h-20 bg-[#ff9900] text-zinc-950 rounded-xl font-black uppercase text-sm flex flex-col items-center justify-center gap-1 shadow-lg hover:bg-[#e68a00]"
+                    className="flex-1 h-full min-h-[80px] bg-[#ff9900] text-zinc-950 rounded-xl font-black uppercase text-sm flex flex-col items-center justify-center gap-1 shadow-lg hover:bg-[#e68a00]"
                   >
                     <span>SACAR</span>
                     <span className="text-xs">{(activeBet.amount * gameState.multiplier).toFixed(2)} BRL</span>
                   </button>
                 ) : (
-                  <div className="flex-1 h-20 bg-zinc-800 text-zinc-500 rounded-xl flex items-center justify-center font-black uppercase text-[10px] text-center px-2">
-                    Aguardando próxima rodada
-                  </div>
+                  <button 
+                    onClick={() => placeBet(idx)}
+                    className="flex-1 h-full min-h-[80px] bg-[#28a745] text-white rounded-xl font-black uppercase text-sm flex flex-col items-center justify-center gap-1 shadow-lg hover:bg-[#218838]"
+                  >
+                    <span>APOSTA</span>
+                    <span className="text-[10px] opacity-70">PRÓX. RODADA</span>
+                  </button>
                 )}
               </div>
             </div>
@@ -2628,6 +3214,224 @@ function DoubleGame({ profile, onUpdateBalance, showToast, checkLossLimit }: { p
               </div>
             </div>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MinesGame({ profile, onUpdateBalance, showToast, checkLossLimit }: { profile: UserProfile | null, onUpdateBalance: (b: number) => void, showToast: (m: string, t?: 'success' | 'error') => void, checkLossLimit: (a: number) => boolean }) {
+  const [betAmount, setBetAmount] = useState('1.00');
+  const [minesCount, setMinesCount] = useState(3);
+  const [grid, setGrid] = useState<{ isMine: boolean, isRevealed: boolean }[]>([]);
+  const [gameState, setGameState] = useState<'idle' | 'playing' | 'ended'>('idle');
+  const [revealedCount, setRevealedCount] = useState(0);
+  const [currentMultiplier, setCurrentMultiplier] = useState(1);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setIsLoading(false), 1000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const calculateMultiplier = (revealed: number, mines: number) => {
+    const totalCells = 25;
+    let multiplier = 1;
+    for (let i = 0; i < revealed; i++) {
+      multiplier *= (totalCells - i) / (totalCells - i - mines);
+    }
+    return multiplier * 0.97; // 3% house edge
+  };
+
+  const startGame = () => {
+    if (!profile) return;
+    const amount = parseFloat(betAmount);
+    if (amount <= 0 || amount > profile.balance) return showToast("Saldo insuficiente", "error");
+    if (!checkLossLimit(amount)) return;
+
+    onUpdateBalance(profile.balance - amount);
+
+    const newGrid = Array(25).fill(null).map(() => ({ isMine: false, isRevealed: false }));
+    let minesPlaced = 0;
+    while (minesPlaced < minesCount) {
+      const idx = Math.floor(Math.random() * 25);
+      if (!newGrid[idx].isMine) {
+        newGrid[idx].isMine = true;
+        minesPlaced++;
+      }
+    }
+
+    setGrid(newGrid);
+    setGameState('playing');
+    setRevealedCount(0);
+    setCurrentMultiplier(1);
+    showToast("Jogo iniciado! Escolha uma célula.", "success");
+  };
+
+  const revealCell = (idx: number) => {
+    if (gameState !== 'playing' || grid[idx].isRevealed) return;
+
+    const newGrid = [...grid];
+    newGrid[idx].isRevealed = true;
+    setGrid(newGrid);
+
+    if (newGrid[idx].isMine) {
+      setGameState('ended');
+      showToast("BOOM! Você perdeu.", "error");
+      // Reveal all mines
+      setGrid(prev => prev.map(cell => cell.isMine ? { ...cell, isRevealed: true } : cell));
+    } else {
+      const nextRevealed = revealedCount + 1;
+      setRevealedCount(nextRevealed);
+      const nextMult = calculateMultiplier(nextRevealed, minesCount);
+      setCurrentMultiplier(nextMult);
+    }
+  };
+
+  const cashOut = async () => {
+    if (gameState !== 'playing' || revealedCount === 0) return;
+
+    const amount = parseFloat(betAmount);
+    const winAmount = amount * currentMultiplier;
+    onUpdateBalance(profile!.balance + winAmount);
+    setGameState('ended');
+    showToast(`Parabéns! Você sacou R$ ${winAmount.toFixed(2)}`, "success");
+
+    // Log session
+    try {
+      await addDoc(collection(db, 'game_sessions'), {
+        userId: profile!.uid,
+        playerName: profile!.displayName,
+        gameType: 'mines',
+        betAmount: amount,
+        payout: winAmount,
+        multiplier: currentMultiplier,
+        outcome: 'win',
+        createdAt: serverTimestamp()
+      });
+    } catch (e) {
+      console.error("Error logging mines session", e);
+    }
+
+    // Reveal all
+    setGrid(prev => prev.map(cell => ({ ...cell, isRevealed: true })));
+  };
+
+  const [currentBets, setCurrentBets] = useState<any[]>([]);
+
+  // Fake current bets for the bottom panel
+  useEffect(() => {
+    if (gameState === 'idle') {
+      const names = ['m***s', 'g***e', 'r***a', 'p***l', 't***o', 'v***r', 'k***n', 'z***e'];
+      const newBets = names.map(name => ({
+        id: Math.random(),
+        playerName: name,
+        betAmount: Math.floor(Math.random() * 300) + 5,
+        mines: Math.floor(Math.random() * 5) + 1,
+        multiplier: null,
+        payout: null
+      }));
+      setCurrentBets(newBets);
+    } else if (gameState === 'ended') {
+      // Randomly cash out fake players
+      setCurrentBets(prev => prev.map(bet => {
+        if (!bet.multiplier && Math.random() < 0.3) {
+          const mult = 1.5 + Math.random() * 5;
+          return {
+            ...bet,
+            multiplier: mult,
+            payout: bet.betAmount * mult
+          };
+        }
+        return bet;
+      }));
+    }
+  }, [gameState]);
+
+  if (isLoading) return <div className="p-8 text-center text-zinc-500">Carregando Mines...</div>;
+
+  return (
+    <div className="max-w-4xl mx-auto flex flex-col gap-8">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div className="lg:col-span-1 bg-zinc-900 border border-white/5 p-8 rounded-[2.5rem] space-y-6">
+          <div className="flex items-center gap-2 mb-4">
+            <Target className="text-[#00ff00] w-6 h-6" />
+            <h3 className="text-xl font-bold uppercase tracking-tighter">Mines</h3>
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Quantia</label>
+              <div className="relative mt-1">
+                <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-zinc-500">R$</span>
+                <input 
+                  type="number" 
+                  value={betAmount}
+                  onChange={e => setBetAmount(e.target.value)}
+                  disabled={gameState === 'playing'}
+                  className="w-full bg-zinc-950 border border-white/5 rounded-2xl p-4 pl-12 focus:outline-none focus:border-[#00ff00] transition-colors font-mono font-bold"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Minas: {minesCount}</label>
+              <input 
+                type="range" 
+                min="1" 
+                max="24" 
+                value={minesCount}
+                onChange={e => setMinesCount(parseInt(e.target.value))}
+                disabled={gameState === 'playing'}
+                className="w-full accent-[#00ff00] mt-2"
+              />
+            </div>
+
+            {gameState === 'playing' ? (
+              <button 
+                onClick={cashOut}
+                className="w-full bg-[#00ff00] text-black font-black py-5 rounded-2xl shadow-xl shadow-[#00ff00]/20 uppercase tracking-widest hover:scale-105 transition-transform"
+              >
+                Sacar R$ {(parseFloat(betAmount) * currentMultiplier).toFixed(2)}
+              </button>
+            ) : (
+              <button 
+                onClick={startGame}
+                className="w-full bg-[#00ff00] text-black font-black py-5 rounded-2xl shadow-xl shadow-[#00ff00]/20 uppercase tracking-widest hover:scale-105 transition-transform"
+              >
+                Começar Jogo
+              </button>
+            )}
+
+            {gameState === 'playing' && (
+              <div className="bg-zinc-950 border border-white/5 p-4 rounded-2xl text-center">
+                <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Multiplicador Atual</p>
+                <p className="text-2xl font-black text-[#00ff00]">{currentMultiplier.toFixed(2)}x</p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="lg:col-span-2 bg-zinc-950 border border-white/5 rounded-[2.5rem] p-8 flex items-center justify-center">
+          <div className="grid grid-cols-5 gap-3 w-full max-w-md aspect-square">
+            {(gameState === 'idle' ? Array(25).fill(null) : grid).map((cell, i) => (
+              <motion.button
+                key={i}
+                whileHover={gameState === 'playing' && !cell?.isRevealed ? { scale: 1.05, backgroundColor: 'rgba(255,255,255,0.1)' } : {}}
+                whileTap={gameState === 'playing' && !cell?.isRevealed ? { scale: 0.95 } : {}}
+                onClick={() => revealCell(i)}
+                disabled={gameState !== 'playing' || cell?.isRevealed}
+                className={cn(
+                  "aspect-square rounded-xl border transition-all flex items-center justify-center text-2xl",
+                  !cell?.isRevealed ? "bg-zinc-900 border-white/5" : 
+                  cell.isMine ? "bg-red-500/20 border-red-500 text-red-500 shadow-[0_0_15px_rgba(239,68,68,0.3)]" : 
+                  "bg-[#00ff00]/20 border-[#00ff00] text-[#00ff00] shadow-[0_0_15px_rgba(0,255,0,0.3)]"
+                )}
+              >
+                {cell?.isRevealed && (cell.isMine ? '💣' : '💎')}
+              </motion.button>
+            ))}
+          </div>
         </div>
       </div>
     </div>
@@ -3660,6 +4464,229 @@ function SlotsSection({ showToast }: { showToast: (m: string, t?: 'success' | 'e
         ))}
       </div>
     </motion.div>
+  );
+}
+
+function PlinkoGame({ profile, onUpdateBalance, showToast, checkLossLimit }: { profile: UserProfile | null, onUpdateBalance: (b: number) => void, showToast: (m: string, t?: 'success' | 'error') => void, checkLossLimit: (a: number) => boolean }) {
+  const [betAmount, setBetAmount] = useState('1.00');
+  const [rows, setRows] = useState(16);
+  const [risk, setRisk] = useState<'low' | 'medium' | 'high'>('medium');
+  const [balls, setBalls] = useState<any[]>([]);
+  const [history, setHistory] = useState<number[]>([]);
+  const [isDropping, setIsDropping] = useState(false);
+
+  const multipliers: Record<string, Record<number, number[]>> = {
+    low: {
+      8: [5.6, 2.1, 1.1, 1, 0.5, 1, 1.1, 2.1, 5.6],
+      12: [10, 3, 1.6, 1.4, 1.1, 1, 0.5, 1, 1.1, 1.4, 1.6, 3, 10],
+      16: [16, 9, 2, 1.4, 1.4, 1.2, 1.1, 1, 0.5, 1, 1.1, 1.2, 1.4, 1.4, 2, 9, 16]
+    },
+    medium: {
+      8: [13, 3, 1.3, 0.7, 0.4, 0.7, 1.3, 3, 13],
+      12: [33, 11, 4, 2, 1.1, 0.6, 0.3, 0.6, 1.1, 2, 4, 11, 33],
+      16: [110, 41, 10, 5, 3, 1.5, 1, 0.5, 0.3, 0.5, 1, 1.5, 3, 5, 10, 41, 110]
+    },
+    high: {
+      8: [29, 4, 1.5, 0.3, 0.2, 0.3, 1.5, 4, 29],
+      12: [170, 24, 8.1, 2, 0.7, 0.2, 0.2, 0.2, 0.7, 2, 8.1, 24, 170],
+      16: [1000, 130, 26, 9, 4, 2, 0.2, 0.2, 0.2, 0.2, 0.2, 2, 4, 9, 26, 130, 1000]
+    }
+  };
+
+  const dropBall = async () => {
+    if (!profile) return showToast("Faça login para jogar", "error");
+    const amount = parseFloat(betAmount);
+    if (amount <= 0 || amount > profile.balance) return showToast("Saldo insuficiente", "error");
+    if (!checkLossLimit(amount)) return;
+
+    onUpdateBalance(profile.balance - amount);
+    setIsDropping(true);
+
+    const ballId = Date.now();
+    const path: number[] = [];
+    let currentPos = 0;
+    for (let i = 0; i < rows; i++) {
+      const direction = Math.random() < 0.5 ? -1 : 1;
+      currentPos += direction;
+      path.push(currentPos);
+    }
+
+    const finalIndex = (currentPos + rows) / 2;
+    const multiplier = multipliers[risk][rows][finalIndex];
+    const winAmount = amount * multiplier;
+
+    const newBall = { id: ballId, path, multiplier, winAmount, amount };
+    setBalls(prev => [...prev, newBall]);
+
+    // Simulate ball animation delay
+    setTimeout(async () => {
+      setBalls(prev => prev.filter(b => b.id !== ballId));
+      setHistory(prev => [multiplier, ...prev].slice(0, 10));
+      onUpdateBalance(profile.balance + winAmount);
+      
+      if (multiplier >= 1) {
+        showToast(`Você ganhou R$ ${winAmount.toFixed(2)}! (${multiplier}x)`, "success");
+        try {
+          await addDoc(collection(db, 'game_sessions'), {
+            userId: profile.uid,
+            playerName: profile.displayName,
+            gameType: 'plinko',
+            betAmount: amount,
+            payout: winAmount,
+            multiplier: multiplier,
+            outcome: 'win',
+            createdAt: serverTimestamp()
+          });
+        } catch (e) {
+          console.error(e);
+        }
+      } else {
+        showToast("Não foi desta vez!", "error");
+      }
+      setIsDropping(false);
+    }, rows * 300);
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-8">
+      {/* Controls */}
+      <div className="bg-zinc-900 border border-white/5 p-6 rounded-[2.5rem] space-y-6 h-fit">
+        <div className="space-y-2">
+          <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Quantia</label>
+          <div className="relative">
+            <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-zinc-500">R$</span>
+            <input 
+              type="number" 
+              value={betAmount}
+              onChange={e => setBetAmount(e.target.value)}
+              className="w-full bg-zinc-950 border border-white/5 rounded-2xl p-4 pl-12 focus:outline-none focus:border-emerald-500/50 transition-colors font-mono font-bold"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={() => setBetAmount((parseFloat(betAmount) / 2).toFixed(2))} className="bg-zinc-800 hover:bg-zinc-700 py-2 rounded-xl text-[10px] font-bold uppercase">Metade</button>
+            <button onClick={() => setBetAmount((parseFloat(betAmount) * 2).toFixed(2))} className="bg-zinc-800 hover:bg-zinc-700 py-2 rounded-xl text-[10px] font-bold uppercase">Dobro</button>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Risco</label>
+          <div className="grid grid-cols-3 gap-2">
+            {(['low', 'medium', 'high'] as const).map(r => (
+              <button 
+                key={r}
+                onClick={() => setRisk(r)}
+                className={cn(
+                  "py-2 rounded-xl text-[10px] font-bold uppercase transition-all",
+                  risk === r ? "bg-emerald-500 text-zinc-950" : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700"
+                )}
+              >
+                {r === 'low' ? 'Baixo' : r === 'medium' ? 'Médio' : 'Alto'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Linhas</label>
+          <select 
+            value={rows}
+            onChange={e => setRows(parseInt(e.target.value))}
+            className="w-full bg-zinc-950 border border-white/5 rounded-2xl p-4 focus:outline-none focus:border-emerald-500/50 transition-colors font-bold text-sm"
+          >
+            {[8, 12, 16].map(r => (
+              <option key={r} value={r}>{r} Linhas</option>
+            ))}
+          </select>
+        </div>
+
+        <button 
+          onClick={dropBall}
+          disabled={isDropping}
+          className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-zinc-950 font-black py-5 rounded-2xl transition-all shadow-xl shadow-emerald-500/20 uppercase tracking-widest text-sm"
+        >
+          Jogar
+        </button>
+      </div>
+
+      {/* Board */}
+      <div className="lg:col-span-2 bg-zinc-900 border border-white/5 p-8 rounded-[2.5rem] relative overflow-hidden flex flex-col items-center min-h-[600px]">
+        <div className="flex-1 w-full flex flex-col items-center justify-center relative">
+          {/* Pegs */}
+          {[...Array(rows + 1)].map((_, row) => (
+            <div key={row} className="flex gap-4 md:gap-8 mb-4 md:mb-8">
+              {[...Array(row + 3)].map((_, col) => (
+                <div key={col} className="w-1.5 h-1.5 md:w-2 md:h-2 bg-zinc-700 rounded-full shadow-[0_0_10px_rgba(255,255,255,0.1)]" />
+              ))}
+            </div>
+          ))}
+
+          {/* Multipliers */}
+          <div className="flex gap-1 md:gap-2 mt-4 w-full justify-center">
+            {multipliers[risk][rows].map((m, i) => (
+              <div 
+                key={i}
+                className={cn(
+                  "flex-1 max-w-[40px] py-2 rounded-lg text-[8px] md:text-[10px] font-black text-center transition-all transform hover:scale-110",
+                  m >= 10 ? "bg-pink-500 text-white shadow-[0_0_15px_rgba(236,72,153,0.3)]" :
+                  m >= 2 ? "bg-purple-500 text-white shadow-[0_0_15px_rgba(168,85,247,0.3)]" :
+                  m >= 1 ? "bg-blue-500 text-white shadow-[0_0_15px_rgba(59,130,246,0.3)]" :
+                  "bg-zinc-800 text-zinc-500"
+                )}
+              >
+                {m}x
+              </div>
+            ))}
+          </div>
+
+          {/* Balls */}
+          <AnimatePresence>
+            {balls.map(ball => (
+              <motion.div
+                key={ball.id}
+                initial={{ y: -50, x: 0 }}
+                animate={{ 
+                  y: rows * 40,
+                  x: ball.path.reduce((acc: number, val: number) => acc + val * 10, 0)
+                }}
+                transition={{ duration: rows * 0.3, ease: "linear" }}
+                className="absolute top-0 w-3 h-3 md:w-4 md:h-4 bg-emerald-500 rounded-full shadow-[0_0_15px_rgba(0,255,0,0.5)] z-30"
+              />
+            ))}
+          </AnimatePresence>
+        </div>
+
+        {/* History */}
+        <div className="absolute top-4 right-4 flex flex-col gap-2">
+          {history.map((h, i) => (
+            <motion.div 
+              key={i}
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              className={cn(
+                "px-3 py-1 rounded-lg text-[10px] font-black text-center",
+                h >= 2 ? "bg-emerald-500/20 text-emerald-500 border border-emerald-500/30" : "bg-zinc-800 text-zinc-500"
+              )}
+            >
+              {h}x
+            </motion.div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SupportButton({ showToast }: { showToast: (m: string, t?: 'success' | 'error') => void }) {
+  return (
+    <motion.button 
+      whileHover={{ scale: 1.1 }}
+      whileTap={{ scale: 0.9 }}
+      onClick={() => showToast("Suporte via Chat em breve!", "success")}
+      className="fixed bottom-6 right-6 w-16 h-16 bg-emerald-500 rounded-2xl flex items-center justify-center shadow-2xl shadow-emerald-500/20 z-50 group"
+    >
+      <MessageSquare className="w-8 h-8 text-zinc-950 group-hover:rotate-12 transition-transform" />
+      <div className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 rounded-full border-2 border-zinc-950 animate-pulse" />
+    </motion.button>
   );
 }
 
