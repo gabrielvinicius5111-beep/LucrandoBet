@@ -1,0 +1,206 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId}
+    // Fields (Public):
+    //   - uid: string (required, immutable)
+    //   - displayName: string (required)
+    //   - role: string (required, enum: ['user', 'admin'])
+    //   - level: number (required, positive)
+    //   - points: number (required, positive)
+    //   - isVerified: bool (required)
+    //   - verificationStatus: string (required, enum: ['pending', 'verified', 'rejected'])
+    //
+    // Subcollection: users/{userId}/private/data
+    // Fields (Private):
+    //   - email: string (required, format: email)
+    //   - balance: number (required, positive)
+    //   - cpf: string (optional, format: CPF)
+    //   - lastRouletteSpin: string (optional, format: ISO8601)
+    //
+    // Collection: events
+    // Document ID: {eventId}
+    // Fields:
+    //   - title: string (required)
+    //   - description: string (required)
+    //   - odds: number (required, positive)
+    //   - status: string (required, enum: ['open', 'closed'])
+    //   - createdAt: timestamp (required)
+    //
+    // Collection: bets
+    // Document ID: {betId}
+    // Fields:
+    //   - userId: string (required, immutable)
+    //   - eventId: string (required, immutable)
+    //   - eventTitle: string (required)
+    //   - amount: number (required, positive)
+    //   - prediction: string (required)
+    //   - odds: number (required, positive)
+    //   - status: string (required, enum: ['pending', 'won', 'lost'])
+    //   - createdAt: timestamp (required)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "henriquevinicius511@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidPublicProfile(data) {
+      return hasRequiredFields(['uid', 'displayName', 'role', 'level', 'points', 'isVerified', 'verificationStatus']) &&
+             hasOnlyAllowedFields(['uid', 'displayName', 'role', 'level', 'points', 'isVerified', 'verificationStatus']) &&
+             data.uid is string && data.uid.size() > 0 &&
+             data.displayName is string && data.displayName.size() < 100 &&
+             data.role in ['user', 'admin'] &&
+             data.level is number && data.level >= 1 &&
+             data.points is number && data.points >= 0 &&
+             data.isVerified is bool &&
+             data.verificationStatus in ['pending', 'verified', 'rejected'];
+    }
+
+    function isValidPrivateData(data) {
+      return hasRequiredFields(['email', 'balance']) &&
+             hasOnlyAllowedFields(['email', 'balance', 'cpf', 'lastRouletteSpin']) &&
+             data.email is string && isValidEmail(data.email) &&
+             data.balance is number && data.balance >= 0;
+    }
+
+    function isValidEvent(data) {
+      return hasRequiredFields(['title', 'description', 'odds', 'status', 'createdAt']) &&
+             hasOnlyAllowedFields(['title', 'description', 'odds', 'status', 'createdAt']) &&
+             data.title is string && data.title.size() > 0 && data.title.size() < 200 &&
+             data.description is string && data.description.size() < 1000 &&
+             data.odds is number && data.odds > 0 &&
+             data.status in ['open', 'closed'] &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidBet(data) {
+      return hasRequiredFields(['userId', 'eventId', 'eventTitle', 'amount', 'prediction', 'odds', 'status', 'createdAt']) &&
+             hasOnlyAllowedFields(['userId', 'eventId', 'eventTitle', 'amount', 'prediction', 'odds', 'status', 'createdAt']) &&
+             data.userId is string && data.userId == request.auth.uid &&
+             data.eventId is string &&
+             data.eventTitle is string &&
+             data.amount is number && data.amount > 0 &&
+             data.prediction is string &&
+             data.odds is number && data.odds > 0 &&
+             data.status in ['pending', 'won', 'lost'] &&
+             data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Match Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Public profiles can be listed by authenticated users (for rankings)
+      allow list: if isAuthenticated();
+      allow get: if isAuthenticated();
+      
+      // Create public profile
+      allow create: if isOwner(userId) && 
+                      isValidPublicProfile(request.resource.data) && 
+                      (request.resource.data.role == 'user' || isAdmin());
+      
+      // Update public profile
+      allow update: if (isOwner(userId) && 
+                       isValidPublicProfile(request.resource.data) && 
+                       (request.resource.data.role == resource.data.role || isAdmin())) || 
+                       isAdmin();
+
+      match /private/data {
+        // Sensitive data only for owner and admin
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && isValidPrivateData(request.resource.data);
+        allow update: if (isOwner(userId) && isValidPrivateData(request.resource.data)) || isAdmin();
+      }
+    }
+
+    match /events/{eventId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidEvent(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /bets/{betId} {
+      allow read: if isOwner(resource.data.userId) || isAdmin();
+      allow create: if isAuthenticated() && isValidBet(request.resource.data);
+      // Bets are usually immutable once placed, but admin might settle them
+      allow update: if isAdmin() && isValidBet(request.resource.data);
+    }
+
+    // Collection: withdrawals
+    // Document ID: {withdrawalId}
+    // Fields:
+    //   - userId: string (required, immutable)
+    //   - amount: number (required, positive)
+    //   - pixKey: string (required)
+    //   - status: string (required, enum: ['pending', 'approved', 'rejected'])
+    //   - verified: bool (optional)
+    //   - createdAt: timestamp (required)
+
+    match /withdrawals/{withdrawalId} {
+      allow read: if isOwner(resource.data.userId) || isAdmin();
+      allow create: if isAuthenticated() && 
+                      request.resource.data.userId == request.auth.uid &&
+                      request.resource.data.status == 'pending' &&
+                      request.resource.data.amount > 0 &&
+                      (!('verified' in request.resource.data) || request.resource.data.verified is bool);
+      allow update: if isAdmin();
+    }
+
+    match /game_sessions/{sessionId} {
+      allow read: if isOwner(resource.data.userId) || isAdmin();
+      allow create: if isAuthenticated() && 
+                      request.resource.data.userId == request.auth.uid;
+    }
+
+    match /deposits/{depositId} {
+      allow read: if isOwner(resource.data.userId) || isAdmin();
+      allow create: if isAuthenticated() && 
+                      request.resource.data.userId == request.auth.uid &&
+                      request.resource.data.amount > 0;
+      allow update: if (isOwner(resource.data.userId) || isAdmin());
+    }
+
+    // Default deny
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}

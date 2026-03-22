@@ -1,0 +1,137 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "Public Profile",
+      "description": "Non-sensitive user data visible to others (e.g., for rankings).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "level": { "type": "integer" },
+        "points": { "type": "integer" },
+        "isVerified": { "type": "boolean" },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "rejected"] }
+      },
+      "required": ["uid", "role", "level", "points"]
+    },
+    "PrivateData": {
+      "title": "Private User Data",
+      "description": "Sensitive user data visible only to the owner and admins.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email" },
+        "balance": { "type": "number" },
+        "cpf": { "type": "string" },
+        "lastRouletteSpin": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "balance"]
+    },
+    "BetEvent": {
+      "title": "Bet Event",
+      "description": "An event that users can bet on.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "description": "Title of the event." },
+        "description": { "type": "string", "description": "Details about the event." },
+        "odds": { "type": "number", "description": "Odds for the main outcome." },
+        "status": { "type": "string", "enum": ["open", "closed"], "description": "Whether the event is open for betting." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "odds", "status"]
+    },
+    "UserBet": {
+      "title": "User Bet",
+      "description": "A bet placed by a user on an event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string", "description": "UID of the user who placed the bet." },
+        "eventId": { "type": "string", "description": "ID of the event." },
+        "eventTitle": { "type": "string", "description": "Title of the event at the time of the bet." },
+        "amount": { "type": "number", "description": "Amount bet in R$." },
+        "prediction": { "type": "string", "description": "The selected outcome (e.g., 'Casa', 'Empate', 'Fora')." },
+        "odds": { "type": "number", "description": "Odds at the time of the bet." },
+        "status": { "type": "string", "enum": ["pending", "won", "lost"], "description": "Status of the bet." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "eventId", "eventTitle", "amount", "prediction", "odds", "status"]
+    },
+    "WithdrawalRequest": {
+      "title": "Withdrawal Request",
+      "description": "A request by a user to withdraw funds.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "amount": { "type": "number" },
+        "pixKey": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "verified": { "type": "boolean", "description": "Whether the withdrawal was verified via extra confirmation." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "amount", "pixKey", "status", "createdAt"]
+    },
+    "GameSession": {
+      "title": "Game Session",
+      "description": "Record of a casino game round.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "gameType": { "type": "string", "enum": ["crash", "double", "slots"] },
+        "betAmount": { "type": "number" },
+        "payout": { "type": "number" },
+        "multiplier": { "type": "number" },
+        "outcome": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "gameType", "betAmount", "payout", "createdAt"]
+    },
+    "Deposit": {
+      "title": "Deposit",
+      "description": "A record of a user depositing funds.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["pix", "card", "crypto"] },
+        "status": { "type": "string", "enum": ["pending", "completed", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "amount", "method", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "PublicProfile",
+      "description": "Collection of public user profiles."
+    },
+    "/users/{userId}/private/data": {
+      "schema": "PrivateData",
+      "description": "Sensitive data for a specific user."
+    },
+    "/events/{eventId}": {
+      "schema": "BetEvent",
+      "description": "Collection of betting events."
+    },
+    "/bets/{betId}": {
+      "schema": "UserBet",
+      "description": "Collection of user bets."
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": "WithdrawalRequest",
+      "description": "Collection of withdrawal requests."
+    },
+    "/game_sessions/{sessionId}": {
+      "schema": "GameSession",
+      "description": "Collection of game sessions."
+    },
+    "/deposits/{depositId}": {
+      "schema": "Deposit",
+      "description": "Collection of user deposits."
+    }
+  }
+}

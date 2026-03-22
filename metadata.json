@@ -1,0 +1,7 @@
+{
+  "name": "LucrandoBet",
+  "description": "Plataforma de apostas com cassino, slots, palpites esportivos, roleta diária e sistema de ranking.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
